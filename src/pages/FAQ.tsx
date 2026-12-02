@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { emailProblem, nameProblem } from "@/lib/validate";
 import { HelpCircle, ChevronDown, AlertTriangle, Mail, Send } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
@@ -20,8 +21,8 @@ const faqs = [
 ];
 
 const contactSchema = z.object({
-  name: z.string().trim().min(1, "Name is required").max(100),
-  email: z.string().trim().email("Invalid email").max(255),
+  name: z.string().trim().min(1, "Name is required").max(100).refine((v) => !nameProblem(v), "Enter your name using letters, without numbers or links."),
+  email: z.string().trim().max(254).refine((v) => !emailProblem(v), "Enter a real email address, like name@gmail.com, so we can reply."),
   subject: z.string().trim().max(150).optional(),
   message: z.string().trim().min(1, "Message is required").max(2000),
 });

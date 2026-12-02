@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { checkMedia, extFor } from "@/lib/fileCheck";
 import { Send, Loader2, User, Paperclip, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -77,12 +78,13 @@ const AdminNoticeForm = () => {
       let mediaPath: string | null = null;
       let mediaType: "image" | "video" | null = null;
       if (mediaFile) {
-        mediaType = mediaFile.type.startsWith("video/") ? "video" : "image";
-        const ext = mediaFile.name.split(".").pop() || "bin";
-        mediaPath = `notifications/${Date.now()}.${ext}`;
+        const c = await checkMedia(mediaFile, 50);
+        if (!c.ok) { toast({ title: "Can't attach that file", description: c.message, variant: "destructive" }); setSending(false); return; }
+        mediaType = c.mime.startsWith("video/") ? "video" : "image";
+        mediaPath = `notifications/${Date.now()}.${extFor(c.kind)}`;
         const { error: upErr } = await supabase.storage
           .from("media")
-          .upload(mediaPath, mediaFile, { contentType: mediaFile.type, upsert: false });
+          .upload(mediaPath, mediaFile, { contentType: c.mime, upsert: false });
         if (upErr) {
           toast({ title: "Media upload failed", description: upErr.message, variant: "destructive" });
           setSending(false);
@@ -229,7 +231,7 @@ const AdminNoticeForm = () => {
           ) : (
             <Input
               type="file"
-              accept="image/*,video/*"
+              accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
               onChange={(e) => setMediaFile(e.target.files?.[0] ?? null)}
               className="mt-1 bg-secondary border-border rounded-xl"
             />

@@ -2,14 +2,14 @@ import LanguageSwitch from "@/components/i18n/LanguageSwitch";
 import { digitsOnly, normalisePhone, toAsciiDigits } from "@/lib/normalize";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Eye, EyeOff, Loader2, MailCheck, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Loader2, MailCheck, ShieldCheck, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import CholoKheliMark from "@/components/CholoKheliMark";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { publicUrl } from "@/lib/publicUrl";
-import { emailProblem, emailSuggestion, normaliseEmail, passwordProblem, passwordScore } from "@/lib/validate";
+import { emailProblem, emailSuggestion, formatBdPhone, nameProblem, normaliseEmail, organisationProblem, passwordProblem, passwordScore, phoneProblem, usernameCandidates, usernameProblem } from "@/lib/validate";
 import { recalledSignupRole, rememberSignupRole, signInWithGoogle } from "@/lib/oauth";
 import { LegalLinks } from "@/pages/legal/LegalPage";
 
@@ -55,7 +55,11 @@ const SERVER_ERRORS: Record<string, string> = {
   invalid_date_of_birth: "auth.err.dob",
   invalid_phone: "auth.err.phone",
   invalid_guardian_email: "auth.err.guardianEmail",
-  invalid_full_name: "auth.err.name",
+  invalid_full_name: "auth.err.nameChars",
+  reserved_username: "auth.err.usernameReserved",
+  invalid_guardian_name: "auth.err.guardian",
+  guardian_email_is_own: "auth.err.guardianSame",
+  invalid_organization: "auth.err.organization",
 };
 
 /** Calls the onboarding function; body omitted = use the answers stored on the account. */
@@ -163,19 +167,71 @@ function StrengthBar({ password }: { password: string }) {
 }
 
 /** Profile questions shared by sign-up and "finish setting up your account". */
-export function ProfileFields({ value, onChange, usernameState }: {
+export type UsernameState = "idle" | "checking" | "ok" | "taken" | "invalid" | "letter" | "reserved";
+
+/** Live status line under the username: checking, available (green), or the problem with ideas. */
+function UsernameStatus({ username, state, suggestions, onPick }: { username: string; state: UsernameState; suggestions: string[]; onPick: (u: string) => void }) {
+  const { t } = useLanguage();
+  if (state === "idle") return <p className="mt-1.5 text-[13px] text-muted-foreground">{t("auth.usernameHint")}</p>;
+  if (state === "checking") return <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-muted-foreground" aria-live="polite"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("auth.usernameChecking")}</p>;
+  if (state === "ok") return <p className="mt-1.5 flex items-center gap-1.5 text-[13px] font-medium text-success" aria-live="polite"><CheckCircle2 className="h-4 w-4" aria-hidden="true" />@{username} {t("auth.usernameIsFree")}</p>;
+  const msg = state === "taken" ? t("auth.err.usernameTaken") : state === "reserved" ? t("auth.err.usernameReserved") : state === "letter" ? t("auth.err.usernameLetter") : t("auth.err.username");
+  return (
+    <div className="mt-1.5" aria-live="polite">
+      <p className="flex items-center gap-1.5 text-[13px] text-destructive" role="alert"><XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />{msg}</p>
+      {suggestions.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-[13px] text-muted-foreground">{t("auth.usernameTry")}</span>
+          {suggestions.map((u) => (
+            <button key={u} type="button" onClick={() => onPick(u)} className="press rounded-full bg-accent px-3 py-1 text-[14px] font-medium text-primary">@{u}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Free alternatives when the wanted username is taken or not allowed (each checked with the server). */
+export function useUsernameSuggestions(username: string, state: UsernameState, fullName: string) {
+  const [list, setList] = useState<string[]>([]);
+  useEffect(() => {
+    if (!["taken", "reserved", "letter"].includes(state)) { setList([]); return; }
+    let live = true;
+    const candidates = usernameCandidates(username, fullName);
+    Promise.all(candidates.map(async (c) => {
+      const { data } = await supabase.rpc("is_username_available" as never, { _username: c } as never);
+      return data ? c : null;
+    })).then((r) => { if (live) setList(r.filter(Boolean).slice(0, 3) as string[]); }).catch(() => {});
+    return () => { live = false; };
+  }, [username, state, fullName]);
+  return list;
+}
+
+export function ProfileFields({ value, onChange, usernameState, ownEmail = "" }: {
   value: Onboarding;
   onChange: (next: Onboarding) => void;
-  usernameState: "idle" | "checking" | "ok" | "taken" | "invalid";
+  usernameState: UsernameState;
+  /** The account's own email, so a minor can't enter it as the guardian's. */
+  ownEmail?: string;
 }) {
   const { t } = useLanguage();
   const set = <K extends keyof Onboarding>(k: K, v: Onboarding[K]) => onChange({ ...value, [k]: v });
   const age = ageFrom(value.date_of_birth);
   const minor = age !== null && age >= 13 && age < 18;
   const today = new Date().toISOString().slice(0, 10);
-  const usernameMsg: Record<string, string | undefined> = {
-    checking: t("auth.usernameChecking"), ok: t("auth.usernameOk"), taken: t("auth.err.usernameTaken"), invalid: t("auth.err.username"),
-  };
+  // Errors show once a field has been left, not while the first letters are being typed.
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const blur = (k: string) => () => setTouched((x) => ({ ...x, [k]: true }));
+  const suggestions = useUsernameSuggestions(value.username, usernameState, value.full_name);
+
+  const nameErr = touched.name && value.full_name ? nameProblem(value.full_name) : null;
+  const orgErr = touched.org && value.organization ? organisationProblem(value.organization) : null;
+  const phoneNorm = normalisePhone(value.phone);
+  const phoneErr = touched.phone && value.phone ? phoneProblem(phoneNorm) : null;
+  const gnameErr = touched.gname && value.guardian_name ? nameProblem(value.guardian_name) : null;
+  const gemailErr = touched.gemail && value.guardian_email
+    ? (emailProblem(value.guardian_email) ?? (ownEmail && normaliseEmail(ownEmail) === normaliseEmail(value.guardian_email) ? "auth.err.guardianSame" : null))
+    : null;
 
   return (
     <div className="space-y-4">
@@ -195,30 +251,34 @@ export function ProfileFields({ value, onChange, usernameState }: {
           />
         </Field>
       )}
-      <Field label={t("auth.fullName")} htmlFor="name">
-        <input id="name" className={inputCls} autoComplete="name" maxLength={100} required value={value.full_name} onChange={(e) => set("full_name", e.target.value)} placeholder={t("auth.fullNamePh")} />
+      <Field label={t("auth.fullName")} htmlFor="name" error={nameErr ? t(nameErr) : undefined}>
+        <input id="name" className={inputCls} autoComplete="name" maxLength={100} required value={value.full_name} onChange={(e) => set("full_name", e.target.value)} onBlur={blur("name")} aria-invalid={!!nameErr} placeholder={t("auth.fullNamePh")} />
       </Field>
-      <Field
-        label={t("auth.username")}
-        htmlFor="username"
-        hint={usernameState === "ok" || usernameState === "checking" ? usernameMsg[usernameState] : t("auth.usernameHint")}
-        error={usernameState === "taken" || usernameState === "invalid" ? usernameMsg[usernameState] : undefined}
-      >
-        <input
-          id="username" className={inputCls} autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={24} required
-          value={value.username} placeholder="e.g. rafiq_10"
-          onChange={(e) => set("username", e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))}
-        />
-      </Field>
+      <div className="min-w-0">
+        <label htmlFor="username" className="mb-1.5 block text-[13px] font-medium text-muted-foreground">{t("auth.username")}</label>
+        <div className="relative">
+          <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[16px] text-muted-foreground" aria-hidden="true">@</span>
+          <input
+            id="username" className={`${inputCls} pl-8 pr-11`} autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={24} required
+            value={value.username} placeholder="rafiq_10" aria-invalid={["taken", "invalid", "letter", "reserved"].includes(usernameState)}
+            aria-describedby="username-status"
+            onChange={(e) => set("username", e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))}
+          />
+          <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2" aria-hidden="true">
+            {usernameState === "ok" ? <CheckCircle2 className="h-5 w-5 text-success" /> : ["taken", "invalid", "letter", "reserved"].includes(usernameState) ? <XCircle className="h-5 w-5 text-destructive" /> : null}
+          </span>
+        </div>
+        <div id="username-status"><UsernameStatus username={value.username} state={usernameState} suggestions={suggestions} onPick={(u) => set("username", u)} /></div>
+      </div>
       {value.role === "scout" && (
-        <Field label={t("auth.organization")} htmlFor="org" hint={t("auth.organizationHint")}>
-          <input id="org" className={inputCls} maxLength={120} required value={value.organization} onChange={(e) => set("organization", e.target.value)} placeholder={t("auth.organizationPh")} />
+        <Field label={t("auth.organization")} htmlFor="org" hint={t("auth.organizationHint")} error={orgErr ? t(orgErr) : undefined}>
+          <input id="org" className={inputCls} maxLength={120} required value={value.organization} onChange={(e) => set("organization", e.target.value)} onBlur={blur("org")} aria-invalid={!!orgErr} placeholder={t("auth.organizationPh")} />
         </Field>
       )}
       <div className="grid grid-cols-2 gap-3">
         <Field label={t("auth.dob")} htmlFor="dob">
           <div className="relative">
-            <input id="dob" type="date" className={`${inputCls} ck-date ${value.date_of_birth ? "" : "text-transparent focus:text-foreground"}`} required max={today} value={value.date_of_birth} onChange={(e) => set("date_of_birth", e.target.value)} />
+            <input id="dob" type="date" className={`${inputCls} ck-date ${value.date_of_birth ? "" : "text-transparent focus:text-foreground"}`} required min="1925-01-01" max={today} value={value.date_of_birth} onChange={(e) => set("date_of_birth", e.target.value)} />
             {/* iPhones show an empty date box with no hint, so draw one until a date is picked. */}
             {!value.date_of_birth && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-4 right-10 flex items-center truncate text-[16px] text-muted-foreground">{t("auth.dobPlaceholder")}</span>}
           </div>
@@ -233,19 +293,22 @@ export function ProfileFields({ value, onChange, usernameState }: {
         </Field>
       </div>
       {age !== null && age < 13 && <p className="text-[13px] text-destructive" role="alert">{t("auth.tooYoung")}</p>}
+      {age !== null && age > 100 && <p className="text-[13px] text-destructive" role="alert">{t("auth.err.dob")}</p>}
       {value.role === "scout" && age !== null && age >= 13 && age < 18 && <p className="text-[13px] text-destructive" role="alert">{t("auth.err.scoutAge")}</p>}
-      <Field label={t("auth.phone")} htmlFor="phone">
-        <input id="phone" type="tel" inputMode="tel" autoComplete="tel" className={inputCls} maxLength={20} required value={value.phone} onChange={(e) => set("phone", toAsciiDigits(e.target.value))} onBlur={() => set("phone", normalisePhone(value.phone))} placeholder={t("auth.phonePh")} />
+      <Field label={t("auth.phone")} htmlFor="phone" error={phoneErr ? t(phoneErr) : undefined}
+        hint={value.phone && !phoneProblem(phoneNorm) && phoneNorm.startsWith("+880") ? `${t("auth.phoneSavedAs")} ${formatBdPhone(phoneNorm)}` : undefined}>
+        <input id="phone" type="tel" inputMode="tel" autoComplete="tel" className={inputCls} maxLength={20} required value={value.phone} aria-invalid={!!phoneErr}
+          onChange={(e) => set("phone", toAsciiDigits(e.target.value))} onBlur={() => { set("phone", phoneNorm); blur("phone")(); }} placeholder={t("auth.phonePh")} />
       </Field>
       {minor && value.role === "player" && (
         <div className="space-y-3 rounded-2xl bg-accent p-4">
           <p className="headline">{t("auth.guardianHeading")}</p>
           <p className="footnote">{t("auth.minorNotice")}</p>
-          <Field label={t("auth.guardianName")} htmlFor="gname">
-            <input id="gname" className={inputCls + " bg-card"} maxLength={100} required value={value.guardian_name} onChange={(e) => set("guardian_name", e.target.value)} placeholder={t("auth.guardianNamePh")} />
+          <Field label={t("auth.guardianName")} htmlFor="gname" error={gnameErr ? t(gnameErr) : undefined}>
+            <input id="gname" className={inputCls + " bg-card"} maxLength={100} required value={value.guardian_name} onChange={(e) => set("guardian_name", e.target.value)} onBlur={blur("gname")} aria-invalid={!!gnameErr} placeholder={t("auth.guardianNamePh")} />
           </Field>
-          <Field label={t("auth.guardianEmail")} htmlFor="gemail">
-            <input id="gemail" type="email" className={inputCls + " bg-card"} maxLength={254} required value={value.guardian_email} onChange={(e) => set("guardian_email", e.target.value)} placeholder={t("auth.guardianEmailPh")} />
+          <Field label={t("auth.guardianEmail")} htmlFor="gemail" error={gemailErr ? t(gemailErr as never) : undefined}>
+            <input id="gemail" type="email" inputMode="email" autoCapitalize="none" className={inputCls + " bg-card"} maxLength={254} required value={value.guardian_email} onChange={(e) => set("guardian_email", e.target.value)} onBlur={blur("gemail")} aria-invalid={!!gemailErr} placeholder={t("auth.guardianEmailPh")} />
           </Field>
           <label className="flex items-start gap-3 text-[14px] leading-snug">
             <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[hsl(var(--primary))]" checked={value.parental_consent} onChange={(e) => set("parental_consent", e.target.checked)} required />
@@ -258,28 +321,35 @@ export function ProfileFields({ value, onChange, usernameState }: {
 }
 
 /** Returns a problem with the profile answers (translation key) or null if they look complete. */
-export function profileProblem(v: Onboarding, usernameState: string): string | null {
-  if (!v.full_name.trim()) return "auth.err.name";
-  if (!/^[a-z0-9_]{3,24}$/.test(v.username)) return "auth.err.username";
+export function profileProblem(v: Onboarding, usernameState: string, ownEmail = ""): string | null {
+  const np = nameProblem(v.full_name);
+  if (np) return np;
+  const up = usernameProblem(v.username);
+  if (up) return up;
   if (usernameState === "taken") return "auth.err.usernameTaken";
-  if (v.role === "scout" && !v.organization.trim()) return "auth.err.organization";
+  if (v.role === "scout" && organisationProblem(v.organization)) return "auth.err.organization";
   const age = ageFrom(v.date_of_birth);
-  if (age === null) return "auth.err.dob";
+  if (age === null || age > 100) return "auth.err.dob";
   if (age < 13) return "auth.tooYoung";
   if (v.role === "scout" && age < 18) return "auth.err.scoutAge";
   if (!v.gender) return "auth.err.gender";
-  if (!/^[+0-9][0-9 -]{5,19}$/.test(normalisePhone(v.phone))) return "auth.err.phone";
-  if (v.role === "player" && age < 18 && (!v.guardian_name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.guardian_email.trim()) || !v.parental_consent)) return "auth.err.guardian";
+  const pp = phoneProblem(normalisePhone(v.phone));
+  if (pp) return pp;
+  if (v.role === "player" && age < 18) {
+    if (nameProblem(v.guardian_name) || emailProblem(v.guardian_email) || !v.parental_consent) return "auth.err.guardian";
+    if (ownEmail && normaliseEmail(ownEmail) === normaliseEmail(v.guardian_email)) return "auth.err.guardianSame";
+  }
   return null;
 }
 
 /** Debounced username availability via the is_username_available RPC (works before sign-in). */
 export function useUsernameState(username: string, active: boolean) {
-  const [state, setState] = useState<"idle" | "checking" | "ok" | "taken" | "invalid">("idle");
+  const [state, setState] = useState<UsernameState>("idle");
   useEffect(() => {
     if (!active) return;
     if (!username) { setState("idle"); return; }
-    if (!/^[a-z0-9_]{3,24}$/.test(username)) { setState("invalid"); return; }
+    const p = usernameProblem(username);
+    if (p) { setState(p === "auth.err.usernameReserved" ? "reserved" : p === "auth.err.usernameLetter" ? "letter" : "invalid"); return; }
     setState("checking");
     const h = setTimeout(async () => {
       const { data, error } = await supabase.rpc("is_username_available" as never, { _username: username } as never);
@@ -371,7 +441,7 @@ const Auth = () => {
 
   const signUp = async (e: React.FormEvent) => {
     e.preventDefault(); setError(null);
-    const problem = profileProblem(profile, usernameState);
+    const problem = profileProblem(profile, usernameState, email);
     if (problem) return fail(problem);
     const ep = emailProblem(email);
     if (ep) return fail(ep);
@@ -400,7 +470,7 @@ const Auth = () => {
 
   const finish = async (e: React.FormEvent) => {
     e.preventDefault(); setError(null);
-    const problem = profileProblem(profile, usernameState);
+    const problem = profileProblem(profile, usernameState, user?.email ?? "");
     if (problem) return fail(problem);
     if (!agree) return fail("auth.err.agree");
     setBusy(true);
@@ -512,7 +582,7 @@ const Auth = () => {
 
         {view === "signup" && !user && (
           <form onSubmit={signUp} className="space-y-4" noValidate>
-            <ProfileFields value={profile} onChange={setProfile} usernameState={usernameState} />
+            <ProfileFields value={profile} onChange={setProfile} usernameState={usernameState} ownEmail={email} />
             <GoogleButton label={t("auth.googleSignUp")} onClick={google} disabled={busy} />
             <OrDivider label={t("auth.orEmail")} />
             <Field label={t("auth.email")} htmlFor="email" error={emailErr ? t(emailErr) : undefined}>
@@ -566,7 +636,7 @@ const Auth = () => {
 
         {view === "finish" && (
           <form onSubmit={finish} className="space-y-4" noValidate>
-            <ProfileFields value={profile} onChange={setProfile} usernameState={usernameState} />
+            <ProfileFields value={profile} onChange={setProfile} usernameState={usernameState} ownEmail={user?.email ?? ""} />
             <ConsentBox checked={agree} onChange={setAgree} />
             <button type="submit" disabled={busy} className={primaryBtn}>
               {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : t("auth.finishCta")}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { checkMedia, extFor } from "@/lib/fileCheck";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,12 +40,13 @@ const PostNewsDialog = ({ trigger, onPosted }: Props) => {
       let mediaPath: string | null = null;
       let mediaType: "image" | "video" | null = null;
       if (file) {
-        const ext = file.name.split(".").pop() || "bin";
-        mediaType = file.type.startsWith("video/") ? "video" : "image";
-        mediaPath = `news/${user.id}/${Date.now()}.${ext}`;
+        const c = await checkMedia(file, 50);
+        if (!c.ok) throw new Error(c.message);
+        mediaType = c.mime.startsWith("video/") ? "video" : "image";
+        mediaPath = `news/${user.id}/${Date.now()}.${extFor(c.kind)}`;
         const { error: upErr } = await supabase.storage
           .from("media")
-          .upload(mediaPath, file, { contentType: file.type, upsert: false });
+          .upload(mediaPath, file, { contentType: c.mime, upsert: false });
         if (upErr) throw upErr;
       }
       const { error } = await supabase.from("news_posts" as any).insert({
@@ -121,7 +123,7 @@ const PostNewsDialog = ({ trigger, onPosted }: Props) => {
             ) : (
               <Input
                 type="file"
-                accept="image/*,video/*"
+                accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 className="mt-1"
               />

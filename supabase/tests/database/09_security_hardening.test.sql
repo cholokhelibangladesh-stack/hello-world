@@ -73,10 +73,10 @@ select throws_ok($$ update public.profiles set avatar_url = 'javascript:alert(1)
 select throws_ok($$ insert into public.videos (user_id, video_url, status) values (auth.uid(), 'javascript:alert(1)', 'live') $$, null, null, 'javascript: video URLs are rejected');
 set local role anon;
 set local request.jwt.claims to '{"role":"anon"}';
-select throws_ok($$ insert into public.contact_messages (name, email, subject, message) values ('a', 'a@b.c', 's', repeat('m', 5001)) $$, '23514', null, 'contact messages are size limited');
+select throws_ok($$ insert into public.contact_messages (name, email, subject, message) values ('Asha', 'asha@ck.local', 's', repeat('m', 5001)) $$, '23514', null, 'contact messages are size limited');
 select lives_ok($$ insert into public.contact_messages (name, email, subject, message)
-                   select 'a', 'flood@b.c', 's', 'm' from generate_series(1, 5) $$, 'five contact messages per hour are fine');
-select throws_ok($$ insert into public.contact_messages (name, email, subject, message) values ('a', 'flood@b.c', 's', 'm') $$, '54000', null,
+                   select 'Asha', 'flood@ck.local', 's', 'm' from generate_series(1, 5) $$, 'five contact messages per hour are fine');
+select throws_ok($$ insert into public.contact_messages (name, email, subject, message) values ('Asha', 'flood@ck.local', 's', 'm') $$, '54000', null,
   'the sixth contact message from one email within an hour is refused');
 select is(public.is_username_available('adult_t'), false, 'username check sees taken names (anon)');
 select is(public.is_username_available('brand_new_name'), true, 'username check sees free names (anon)');

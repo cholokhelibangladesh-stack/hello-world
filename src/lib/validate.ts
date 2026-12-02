@@ -66,3 +66,61 @@ export function passwordScore(password: string): number {
   if (password.length >= 12 || /[^a-z0-9]/i.test(password)) s++;
   return passwordProblem(password) ? Math.min(s, 1) : s;
 }
+
+// ── Usernames ──
+
+/** Names people could use to pose as the platform or staff. The database refuses these too. */
+export const RESERVED_USERNAMES = new Set([
+  "admin", "admins", "administrator", "cholokheli", "cholo_kheli", "cholokhelibd", "official", "support", "help",
+  "helpdesk", "moderator", "mod", "mods", "staff", "team", "system", "root", "security", "scout", "scouts",
+  "player", "players", "verified", "bff", "bcb", "ministry", "null", "undefined", "anonymous", "me", "you",
+]);
+
+/** Returns a translation key, or null when the username is acceptable (availability is checked separately). */
+export function usernameProblem(u: string): "auth.err.username" | "auth.err.usernameLetter" | "auth.err.usernameReserved" | null {
+  if (!/^[a-z0-9_]{3,24}$/.test(u)) return "auth.err.username";
+  if (!/[a-z]/.test(u) || /^_|_$/.test(u) || u.includes("__")) return "auth.err.usernameLetter";
+  if (RESERVED_USERNAMES.has(u) || /^(cholo_?kheli|admin|support|official)/.test(u)) return "auth.err.usernameReserved";
+  return null;
+}
+
+/** Up to six free-form candidates built from the wanted username and the person's name. */
+export function usernameCandidates(wanted: string, fullName = ""): string[] {
+  const base = (wanted || fullName).toLowerCase().replace(/[^a-z0-9_]/g, "").replace(/^_+|_+$/g, "").slice(0, 18) || "player";
+  const first = fullName.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9]/g, "").slice(0, 14) ?? "";
+  const n = () => String(Math.floor(10 + Math.random() * 89));
+  const list = [`${base}_bd`, `${base}${n()}`, `${base}_${n()}`, first && first !== base ? `${first}_${base}`.slice(0, 24) : "", `the_${base}`.slice(0, 24), `${base}_play`.slice(0, 24)];
+  return Array.from(new Set(list.filter((c) => c && !usernameProblem(c)))).slice(0, 6);
+}
+
+// ── Names, phones, organisations ──
+
+/** A person's or guardian's name: 2 to 100 characters, has a letter (any script), no digits or links. */
+export function nameProblem(name: string): "auth.err.name" | "auth.err.nameChars" | null {
+  const n = name.trim();
+  if (n.length < 2 || n.length > 100) return "auth.err.name";
+  if (!/\p{L}/u.test(n) || /[\d<>@/\\{}[\]=_|#$%^*+~`]/.test(n) || /https?:|www\./i.test(n)) return "auth.err.nameChars";
+  return null;
+}
+
+/** Organisation or club name: 2 to 120 characters with at least one letter. */
+export const organisationProblem = (o: string) => {
+  const v = o.trim();
+  return v.length < 2 || v.length > 120 || !/\p{L}/u.test(v) || /https?:|<|>/i.test(v) ? "auth.err.organization" : null;
+};
+
+/**
+ * Phone after normalisePhone(): a Bangladeshi mobile must be +8801[3-9] followed by 8 digits;
+ * anything else must be an international number of 8 to 15 digits that starts with +.
+ */
+export function phoneProblem(normalised: string): "auth.err.phone" | "auth.err.phoneBd" | null {
+  const d = normalised.replace(/\D/g, "");
+  if (/^\+8801[3-9]\d{8}$/.test(normalised)) return null;
+  const looksBd = normalised.startsWith("+880") || (!normalised.startsWith("+") && /^0?1/.test(d));
+  if (looksBd) return "auth.err.phoneBd";
+  if (/^\+\d[\d -]{6,18}$/.test(normalised) && d.length >= 8 && d.length <= 15) return null;
+  return "auth.err.phone";
+}
+
+/** "+8801712345678" → "+880 1712-345678" for display. */
+export const formatBdPhone = (p: string) => (/^\+8801\d{9}$/.test(p) ? `+880 ${p.slice(4, 8)}-${p.slice(8)}` : p);

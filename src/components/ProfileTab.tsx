@@ -1,4 +1,5 @@
 import { usePageCache } from "@/lib/pageCache";
+import { checkImage } from "@/lib/fileCheck";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { BadgeCheck, Bookmark, Camera, Check, Grid3x3, Loader2, Lock, Settings, Share2 } from "lucide-react";
@@ -9,7 +10,8 @@ import { safeMediaUrl } from "@/lib/sanitize";
 import { publicUrl } from "@/lib/publicUrl";
 import { removeStoredObject } from "@/lib/media";
 import { AVATAR_TYPES, MAX_AVATAR_MB, SPORTS, SPORT_LABEL, formatCount, isSport } from "@/lib/taxonomy";
-import { useUsernameState } from "@/pages/Auth";
+import { useUsernameState, useUsernameSuggestions } from "@/pages/Auth";
+import { nameProblem, usernameProblem } from "@/lib/validate";
 import AvatarCropDialog from "@/components/AvatarCropDialog";
 import BottomSheet from "@/components/social/BottomSheet";
 import FollowListSheet from "@/components/social/FollowListSheet";
@@ -144,10 +146,11 @@ const ProfileTab = () => {
       minutes: a.minutes + Math.round(((v as { total_watch_ms?: number }).total_watch_ms ?? 0) / 60000) }),
     { views: 0, likes: 0, shares: 0, minutes: 0 }), [videos]);
 
-  const pickAvatar = (f?: File) => {
+  const pickAvatar = async (f?: File) => {
     if (!f) return;
-    if (!AVATAR_TYPES.includes(f.type)) { toast.error("Choose a JPG, PNG or WebP photo."); return; }
-    if (f.size > 15 * 1024 * 1024) { toast.error("That photo is too large. Choose one under 15 MB."); return; }
+    // Read the file itself, not just its name: a renamed PDF or video is caught here.
+    const c = await checkImage(f, 15);
+    if (!c.ok) { toast.error(c.message); return; }
     setCropFile(f);
   };
 
@@ -236,7 +239,7 @@ const ProfileTab = () => {
           <Link to={`${base}/settings` as never} aria-label="Settings" className="press grid h-11 w-11 place-items-center rounded-full bg-black/25 text-white ring-1 ring-white/30 backdrop-blur-xl"><Settings className="h-5 w-5" /></Link>
         </>}
       >
-        <input ref={fileRef} type="file" accept={AVATAR_TYPES.join(",")} className="hidden"
+        <input ref={fileRef} type="file" accept={[...AVATAR_TYPES, "image/heic", "image/heif"].join(",")} className="hidden"
           onChange={(e) => { pickAvatar(e.target.files?.[0]); e.target.value = ""; }} />
         <div className="mt-4 flex items-center gap-3">
           <button type="button" onClick={() => setEditOpen(true)} className="press h-12 flex-1 rounded-full bg-white text-[16px] font-semibold text-[#0B1F26]">Edit profile</button>
@@ -366,9 +369,15 @@ const EditProfileSheet = ({ open, onClose, initial, isPlayer, hasPhoto, onRemove
   const username = f.username.trim().toLowerCase();
   const changedName = username !== initial.username;
   const uState = useUsernameState(username, open && changedName);
-  const nameErr = !f.full_name.trim() ? "Enter your name" : null;
-  const userErr = !/^[a-z0-9_]{3,24}$/.test(username) ? "3 to 24 lowercase letters, numbers or _"
+  const np = nameProblem(f.full_name);
+  const nameErr = np === "auth.err.name" ? "Enter your name (2 to 100 characters)" : np ? "Use letters only, no numbers or links" : null;
+  // Your current username always stays valid for you, even if the rules got stricter later.
+  const up = changedName ? usernameProblem(username) : null;
+  const userErr = up === "auth.err.username" ? "3 to 24 lowercase letters, numbers or _"
+    : up === "auth.err.usernameLetter" ? "Include a letter, and don't start or end with _"
+    : up === "auth.err.usernameReserved" ? "That username is reserved for Cholo Kheli"
     : changedName && uState === "taken" ? "That username is taken" : null;
+  const ideas = useUsernameSuggestions(username, changedName ? uState : "idle", f.full_name);
   const dirty = JSON.stringify({ ...f, username }) !== JSON.stringify(initial);
   const canSave = dirty && !nameErr && !userErr && !(changedName && uState === "checking") && !saving;
 
@@ -404,17 +413,24 @@ const EditProfileSheet = ({ open, onClose, initial, isPlayer, hasPhoto, onRemove
             <input className={field} value={f.full_name} maxLength={100} autoComplete="name" onChange={(e) => setF({ ...f, full_name: e.target.value })} aria-invalid={!!nameErr} />
             {nameErr && <span className="mt-1 block text-[13px] text-destructive">{nameErr}</span>}
           </label>
-          <label className="block">
-            <span className="ios-group-label !px-0 block">Username</span>
+          <div className="block">
+            <label htmlFor="edit-username" className="ios-group-label !px-0 block">Username</label>
             <div className="relative">
               <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground">@</span>
-              <input className={`${field} pl-8`} value={f.username} maxLength={24} autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                onChange={(e) => setF({ ...f, username: e.target.value.toLowerCase().replace(/\s/g, "") })} aria-invalid={!!userErr} />
+              <input id="edit-username" className={`${field} pl-8`} value={f.username} maxLength={24} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                onChange={(e) => setF({ ...f, username: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "") })} aria-invalid={!!userErr} />
               {changedName && uState === "checking" && <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />}
               {changedName && uState === "ok" && !userErr && <Check className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-primary" />}
             </div>
-            {userErr && <span className="mt-1 block text-[13px] text-destructive">{userErr}</span>}
-          </label>
+            {userErr && <span className="mt-1 block text-[13px] text-destructive" role="alert">{userErr}</span>}
+            {!userErr && changedName && uState === "ok" && <span className="mt-1 block text-[13px] font-medium text-success" aria-live="polite">@{username} is available</span>}
+            {ideas.length > 0 && (
+              <span className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-[13px] text-muted-foreground">Try</span>
+                {ideas.map((u) => <button key={u} type="button" onClick={() => setF({ ...f, username: u })} className="press rounded-full bg-accent px-3 py-1 text-[14px] font-medium text-primary">@{u}</button>)}
+              </span>
+            )}
+          </div>
           {isPlayer && (
             <div>
               <span className="ios-group-label !px-0 block">Sport</span>

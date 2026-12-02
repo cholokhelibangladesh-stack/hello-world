@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { checkDocument, extFor } from "@/lib/fileCheck";
 import { toast } from "sonner";
 import { Check, FileText, Loader2, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -39,12 +40,12 @@ const ScoutVerificationPage = () => {
 
   const upload = async (type: string, file: File | undefined) => {
     if (!user || !file) return;
-    if (!ACCEPT.split(",").includes(file.type)) { toast.error("Use a PDF, JPG, PNG or WebP file."); return; }
-    if (file.size > MAX_BYTES) { toast.error("That file is over 10 MB."); return; }
+    // The real file type comes from the file's first bytes, so a renamed Word file or program is refused.
+    const c = await checkDocument(file, MAX_BYTES / (1024 * 1024));
+    if (!c.ok) { toast.error(c.message); return; }
     setBusyType(type);
-    const ext = (file.name.split(".").pop() || "pdf").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const path = `${user.id}/${type}_${Date.now()}.${ext}`;
-    const { error: upErr } = await supabase.storage.from("documents").upload(path, file, { contentType: file.type });
+    const path = `${user.id}/${type}_${Date.now()}.${extFor(c.kind)}`;
+    const { error: upErr } = await supabase.storage.from("documents").upload(path, file, { contentType: c.mime });
     if (upErr) { setBusyType(null); toast.error("Upload failed", { description: "Check your connection and try again." }); return; }
     const old = docs.filter((d) => d.type === type);
     const { error: rowErr } = await supabase.from("documents").insert({ user_id: user.id, type, name: file.name.slice(0, 200), url: storageUrl("documents", path) });

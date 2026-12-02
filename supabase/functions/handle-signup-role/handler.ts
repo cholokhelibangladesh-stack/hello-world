@@ -12,6 +12,14 @@ export interface HandlerDeps {
   allowedOrigins: string[];
 }
 
+/** The database's input checks raise these codes (errcode 22023); pass them on so the app can say what to fix. */
+const VALIDATION_CODES = new Set([
+  "invalid_username", "reserved_username", "invalid_full_name", "invalid_phone", "invalid_guardian_name",
+  "invalid_guardian_email", "guardian_email_is_own", "invalid_organization",
+]);
+const validationCode = (e: { code?: string; message?: string }) =>
+  e.code === "22023" && e.message && VALIDATION_CODES.has(e.message) ? e.message : null;
+
 export function createHandler({ getClient, allowedOrigins }: HandlerDeps) {
   return async (req: Request): Promise<Response> => {
     const origin = req.headers.get("Origin");
@@ -81,7 +89,7 @@ export function createHandler({ getClient, allowedOrigins }: HandlerDeps) {
       if (profErr) {
         // The case-insensitive unique index is the source of truth if two sign-ups race.
         if ((profErr as { code?: string }).code === "23505") return json({ error: "username_taken" }, 409);
-        return json({ error: "profile_update_failed" }, 400);
+        return json({ error: validationCode(profErr) ?? "profile_update_failed" }, 400);
       }
 
       // Contact details, birth date and guardian consent go to the private table.
@@ -97,7 +105,7 @@ export function createHandler({ getClient, allowedOrigins }: HandlerDeps) {
           },
           { onConflict: "user_id" },
         );
-        if (privErr) return json({ error: "profile_update_failed" }, 400);
+        if (privErr) return json({ error: validationCode(privErr) ?? "profile_update_failed" }, 400);
       }
 
       const { error: roleError } = await supabase
@@ -110,7 +118,7 @@ export function createHandler({ getClient, allowedOrigins }: HandlerDeps) {
           { user_id: user.id, full_name: input.full_name, organization: input.organization },
           { onConflict: "user_id", ignoreDuplicates: true },
         );
-        if (scoutErr) return json({ error: "scout_profile_failed" }, 400);
+        if (scoutErr) return json({ error: validationCode(scoutErr) ?? "scout_profile_failed" }, 400);
         await supabase.from("notifications").insert({
           user_id: user.id,
           title: "Account pending verification",

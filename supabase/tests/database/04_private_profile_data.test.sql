@@ -43,7 +43,7 @@ select lives_ok(
   $$ update public.profile_private set phone = '01700000000' where user_id = auth.uid() $$, 'owner can update own private data');
 
 set local request.jwt.claims to '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","role":"authenticated","aal":"aal2"}';
-select is((select phone from public.profile_private where user_id = '33333333-3333-3333-3333-333333333333'), '01700000000',
+select is((select phone from public.profile_private where user_id = '33333333-3333-3333-3333-333333333333'), '+8801700000000',
   'admin can read private data (needed to share contact on approved requests)');
 
 select * from finish();

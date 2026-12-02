@@ -87,7 +87,7 @@ export function validateSignupPayload(body: unknown, today: Date = new Date()): 
   const guardian_name = str(b.guardian_name, 100);
   const guardian_email = str(b.guardian_email, 254)?.toLowerCase() ?? null;
   const parental_consent = b.parental_consent === true;
-  if (guardian_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guardian_email)) {
+  if (guardian_email && !/^[a-z0-9._%+'-]{1,64}@([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(guardian_email)) {
     return { ok: false, error: "invalid_guardian_email" };
   }
   if (isMinor && (!guardian_name || !guardian_email || !parental_consent)) {
