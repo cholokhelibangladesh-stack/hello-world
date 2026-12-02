@@ -223,14 +223,15 @@ function SportTiltCard({ sport, exploreLabel }: { sport: SportCardData; exploreL
         />
         <div className="absolute inset-0"
           style={{ background: "linear-gradient(to top, hsl(200 40% 4% / 0.85) 0%, hsl(200 40% 4% / 0.2) 55%, transparent 100%)" }} />
-        <div className="absolute inset-0 opacity-0 transition-opacity duration-500 group-hover:opacity-100 group-focus-visible:opacity-100"
+        <div className="absolute inset-0 opacity-0 transition-opacity duration-500 group-hover:opacity-100 group-hover:delay-150 group-focus-visible:opacity-100"
           style={{ background: "linear-gradient(to top, hsl(var(--teal-deep) / 0.92) 0%, hsl(var(--teal-deep) / 0.5) 60%, hsl(var(--teal-deep) / 0.15) 100%)" }} />
         <motion.div aria-hidden className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-500 group-hover:opacity-100" style={{ background: glare }} />
 
         <div className="absolute inset-x-0 bottom-0 p-5 text-white sm:p-6" style={{ transform: "translateZ(40px)" }}>
           <h3 className="whitespace-nowrap font-display text-2xl tracking-tight drop-shadow-lg sm:text-3xl">{sport.name}</h3>
-          <p className="mt-1 text-sm text-white/80 transition-opacity duration-300 group-hover:opacity-0">{sport.tagline}</p>
-          <div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:grid-rows-[1fr] group-focus-visible:grid-rows-[1fr]">
+          <p className="mt-1 text-sm text-white/80 transition-opacity duration-300 group-hover:opacity-0 group-hover:delay-150">{sport.tagline}</p>
+          {/* Hover delay: a card only opens when the pointer rests on it, so sweeping across the row doesn't make every card flicker open. Leaving closes it at once; keyboard focus opens it straight away. */}
+          <div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:grid-rows-[1fr] group-hover:delay-150 group-focus-visible:grid-rows-[1fr] group-focus-visible:delay-0">
             <div className="overflow-hidden">
               <p className="mt-3 translate-y-2 text-sm leading-relaxed text-white/95 transition-transform duration-500 group-hover:translate-y-0">{sport.blurb}</p>
               <span className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-[hsl(188_60%_82%)]">

@@ -74,3 +74,44 @@ export async function removeStoredObject(url: string | null | undefined, fallbac
   await supabase.storage.from(ref.bucket).remove([ref.path]);
   cache.delete(`${ref.bucket}/${ref.path}`);
 }
+
+/**
+ * Uploads a file to Storage and reports real progress (0 to 1), so the upload screen can show how
+ * far along it is instead of an open-ended spinner. Falls back to the client library if the
+ * direct request can't be made.
+ */
+export async function uploadWithProgress(
+  bucket: string, path: string, file: Blob, contentType: string, onProgress: (fraction: number) => void,
+): Promise<{ error: { message: string } | null }> {
+  const base = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+  const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!base || !key || !session || typeof XMLHttpRequest === "undefined") {
+    const { error } = await supabase.storage.from(bucket).upload(path, file, { contentType });
+    onProgress(1);
+    return { error };
+  }
+  const result = await new Promise<{ error: { message: string } | null; network?: boolean }>((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${base.replace(/\/$/, "")}/storage/v1/object/${bucket}/${path.split("/").map(encodeURIComponent).join("/")}`);
+    xhr.setRequestHeader("Authorization", `Bearer ${session.access_token}`);
+    xhr.setRequestHeader("apikey", key);
+    xhr.setRequestHeader("x-upsert", "false");
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.min(0.99, e.loaded / e.total)); };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) { onProgress(1); resolve({ error: null }); return; }
+      let message = `upload failed (${xhr.status})`;
+      try { const j = JSON.parse(xhr.responseText); message = j.message || j.error || message; } catch { /* keep default */ }
+      resolve({ error: { message } });
+    };
+    xhr.onerror = () => resolve({ error: { message: "network error" }, network: true });
+    xhr.send(file);
+  });
+  if (result.network) {
+    const { error } = await supabase.storage.from(bucket).upload(path, file, { contentType });
+    onProgress(1);
+    return { error };
+  }
+  return { error: result.error };
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Eye, Film, Heart, Pencil, Trash2, X } from "lucide-react";
 import StorageVideo from "@/components/StorageVideo";
 import { formatCount } from "@/lib/taxonomy";
@@ -18,6 +19,16 @@ const badge = (h: Highlight) =>
 /** Three-column grid of highlights with a full-screen player. Owners can delete from the player. */
 const HighlightGrid = ({ items, onDelete, onEdit, emptyText, emptyTitle = "No highlights yet" }: { items: Highlight[]; onDelete?: (h: Highlight) => void; onEdit?: (h: Highlight) => void; emptyText: string; emptyTitle?: string }) => {
   const [open, setOpen] = useState<Highlight | null>(null);
+  // Object constancy: the player grows out of the tile that was tapped and shrinks back into it.
+  const [from, setFrom] = useState<{ x: number; y: number; sx: number; sy: number } | null>(null);
+  const reduce = useReducedMotion();
+  const openFrom = (h: Highlight, el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    const w = Math.min(window.innerWidth, window.matchMedia("(min-width: 768px)").matches ? 520 : 430), hgt = window.innerHeight;
+    const left = (window.innerWidth - w) / 2;
+    setFrom({ x: r.left + r.width / 2 - (left + w / 2), y: r.top + r.height / 2 - hgt / 2, sx: r.width / w, sy: r.height / hgt });
+    setOpen(h);
+  };
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
@@ -44,7 +55,7 @@ const HighlightGrid = ({ items, onDelete, onEdit, emptyText, emptyTitle = "No hi
           const b = badge(h);
           return (
             <li key={h.id}>
-              <button type="button" onClick={() => h.video_url && setOpen(h)} aria-label={`Play ${h.title ?? "highlight"}${b ? `, ${b.text}` : ""}, ${formatCount(h.view_count ?? 0)} views`}
+              <button type="button" onClick={(e) => h.video_url && openFrom(h, e.currentTarget)} aria-label={`Play ${h.title ?? "highlight"}${b ? `, ${b.text}` : ""}, ${formatCount(h.view_count ?? 0)} views`}
                 className="relative block aspect-[4/5] w-full overflow-hidden rounded-[22px] bg-secondary">
                 <StorageVideo src={h.video_url} fragment="#t=1" muted playsInline preload="metadata" className="absolute inset-0 h-full w-full object-cover" />
                 {b && <span className={`absolute left-1.5 top-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${b.cls}`}>{b.text}</span>}
@@ -57,8 +68,14 @@ const HighlightGrid = ({ items, onDelete, onEdit, emptyText, emptyTitle = "No hi
         })}
       </ul>
 
-      {open && typeof document !== "undefined" && createPortal(
-        <div role="dialog" aria-modal="true" aria-label={open.title ?? "Highlight"} className="fixed inset-0 z-[90] mx-auto flex max-w-[430px] flex-col bg-black text-white shadow-[0_0_0_100vmax_rgba(0,0,0,0.88)] md:max-w-[520px]">
+      {typeof document !== "undefined" && createPortal(
+        <AnimatePresence>
+        {open && (
+        <motion.div key={open.id} role="dialog" aria-modal="true" aria-label={open.title ?? "Highlight"} className="fixed inset-0 z-[90] mx-auto flex max-w-[430px] flex-col bg-black text-white shadow-[0_0_0_100vmax_rgba(0,0,0,0.88)] md:max-w-[520px]"
+          initial={reduce || !from ? { opacity: 0 } : { opacity: 0.6, x: from.x, y: from.y, scaleX: from.sx, scaleY: from.sy, borderRadius: 22 }}
+          animate={{ opacity: 1, x: 0, y: 0, scaleX: 1, scaleY: 1, borderRadius: 0 }}
+          exit={reduce || !from ? { opacity: 0 } : { opacity: 0, x: from.x, y: from.y, scaleX: from.sx, scaleY: from.sy, borderRadius: 22 }}
+          transition={{ type: "spring", stiffness: 380, damping: 36, mass: 0.9 }}>
           <div className="flex items-center justify-between px-2" style={{ paddingTop: "calc(env(safe-area-inset-top) + 6px)" }}>
             <button type="button" onClick={() => setOpen(null)} aria-label="Close" className="press grid h-11 w-11 place-items-center"><X className="h-6 w-6" /></button>
             <span className="flex-1" />
@@ -87,7 +104,9 @@ const HighlightGrid = ({ items, onDelete, onEdit, emptyText, emptyTitle = "No hi
               <span className="inline-flex items-center gap-1"><Heart className="h-4 w-4" /> {formatCount(open.like_count ?? 0)}</span>
             </p>
           </div>
-        </div>,
+        </motion.div>
+        )}
+        </AnimatePresence>,
         document.body,
       )}
     </>

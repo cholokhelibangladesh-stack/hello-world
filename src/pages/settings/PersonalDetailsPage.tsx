@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { normalisePhone, toAsciiDigits } from "@/lib/normalize";
 import { toast } from "sonner";
 import { Loader2, Save } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -74,7 +75,7 @@ const PersonalDetailsPage = () => {
     setSaving(true);
     const full_name = [trimmedFirst, trimmedLast].filter(Boolean).join(" ");
     const { error: profError } = await supabase.from("profiles").update({ full_name }).eq("user_id", user.id);
-    const cleanPhone = phone.trim();
+    const cleanPhone = normalisePhone(phone);
     if (cleanPhone && !/^[+0-9][0-9 -]{5,19}$/.test(cleanPhone)) {
       setSaving(false);
       toast.error("Enter a valid phone number", { description: "Digits, spaces or dashes, for example +8801712345678." });
@@ -175,7 +176,7 @@ const PersonalDetailsPage = () => {
                     type="tel"
                     inputMode="tel"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => setPhone(toAsciiDigits(e.target.value))}
                     placeholder="+8801XXXXXXXXX"
                     className={inputClass}
                     autoComplete="tel"

@@ -1,4 +1,5 @@
 import LanguageSwitch from "@/components/i18n/LanguageSwitch";
+import { digitsOnly, normalisePhone, toAsciiDigits } from "@/lib/normalize";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Eye, EyeOff, Loader2, MailCheck, ShieldCheck } from "lucide-react";
@@ -234,7 +235,7 @@ export function ProfileFields({ value, onChange, usernameState }: {
       {age !== null && age < 13 && <p className="text-[13px] text-destructive" role="alert">{t("auth.tooYoung")}</p>}
       {value.role === "scout" && age !== null && age >= 13 && age < 18 && <p className="text-[13px] text-destructive" role="alert">{t("auth.err.scoutAge")}</p>}
       <Field label={t("auth.phone")} htmlFor="phone">
-        <input id="phone" type="tel" inputMode="tel" autoComplete="tel" className={inputCls} maxLength={20} required value={value.phone} onChange={(e) => set("phone", e.target.value)} placeholder={t("auth.phonePh")} />
+        <input id="phone" type="tel" inputMode="tel" autoComplete="tel" className={inputCls} maxLength={20} required value={value.phone} onChange={(e) => set("phone", toAsciiDigits(e.target.value))} onBlur={() => set("phone", normalisePhone(value.phone))} placeholder={t("auth.phonePh")} />
       </Field>
       {minor && value.role === "player" && (
         <div className="space-y-3 rounded-2xl bg-accent p-4">
@@ -267,7 +268,7 @@ export function profileProblem(v: Onboarding, usernameState: string): string | n
   if (age < 13) return "auth.tooYoung";
   if (v.role === "scout" && age < 18) return "auth.err.scoutAge";
   if (!v.gender) return "auth.err.gender";
-  if (!/^[+0-9][0-9 -]{5,19}$/.test(v.phone.trim())) return "auth.err.phone";
+  if (!/^[+0-9][0-9 -]{5,19}$/.test(normalisePhone(v.phone))) return "auth.err.phone";
   if (v.role === "player" && age < 18 && (!v.guardian_name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.guardian_email.trim()) || !v.parental_consent)) return "auth.err.guardian";
   return null;
 }
@@ -291,7 +292,7 @@ export function useUsernameState(username: string, active: boolean) {
 
 const cleanOnboarding = (v: Onboarding): Onboarding => ({
   ...v,
-  full_name: v.full_name.trim(), phone: v.phone.trim(), organization: v.role === "scout" ? v.organization.trim() : "",
+  full_name: v.full_name.trim(), phone: normalisePhone(v.phone), organization: v.role === "scout" ? v.organization.trim() : "",
   sport: v.role === "player" ? v.sport ?? "football" : null,
   guardian_name: v.guardian_name.trim(), guardian_email: v.guardian_email.trim().toLowerCase(),
 });
@@ -554,7 +555,7 @@ const Auth = () => {
           <form onSubmit={verifyMfa} className="space-y-4">
             <div className="flex justify-center py-2"><ShieldCheck className="h-10 w-10 text-primary" aria-hidden="true" /></div>
             <Field label={t("auth.mfaCode")} htmlFor="otp">
-              <input id="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className={inputCls + " text-center text-[22px] "} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+              <input id="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={12} className={inputCls + " text-center text-[22px] "} value={code} onChange={(e) => setCode(digitsOnly(e.target.value).slice(0, 6))} />
             </Field>
             <button type="submit" disabled={busy || code.length !== 6} className={primaryBtn}>
               {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : t("auth.verify")}

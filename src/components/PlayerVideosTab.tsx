@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  Bookmark, EyeOff, Flag, Heart, Loader2, MessageCircle, MoreHorizontal, Play, Plus, Search, Send, SlidersHorizontal,
+  Bookmark, ChevronUp, EyeOff, Flag, Heart, Loader2, MessageCircle, MoreHorizontal, Play, Plus, Search, Send, SlidersHorizontal,
   User as UserIcon, Volume2, VolumeX, X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -14,6 +14,8 @@ import { haptic } from "@/lib/native";
 import { SPORTS, SPORT_LABEL, POSITIONS, ALL_TRAITS, TRAITS, formatCount, isSport, type Sport } from "@/lib/taxonomy";
 import StorageVideo from "@/components/StorageVideo";
 import ScoutSelectPlayer from "@/components/ScoutSelectPlayer";
+import SearchSuggestions, { rememberSearch } from "@/components/social/SearchSuggestions";
+import { normaliseQuery } from "@/lib/normalize";
 import BottomSheet from "@/components/social/BottomSheet";
 import CommentsSheet from "@/components/social/CommentsSheet";
 import ReportVideoDialog from "@/components/social/ReportVideoDialog";
@@ -225,6 +227,14 @@ const PlayerVideosTab = () => {
   const [moreFor, setMoreFor] = useState<FeedVideo | null>(null);
   const [reportFor, setReportFor] = useState<string | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
+  // Signifier: first-time viewers get one quiet hint that the feed scrolls vertically.
+  const [swipeHint, setSwipeHint] = useState(false);
+  const reduceMotion = useReducedMotion();
+  useEffect(() => {
+    try { if (!localStorage.getItem("ck.swipe-hint")) setSwipeHint(true); } catch { /* private mode */ }
+  }, []);
+  const dismissHint = () => { setSwipeHint(false); try { localStorage.setItem("ck.swipe-hint", "1"); } catch { /* private mode */ } };
+  useEffect(() => { if (!swipeHint) return; const t = window.setTimeout(dismissHint, 6000); return () => window.clearTimeout(t); }, [swipeHint]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!user) return;
@@ -256,7 +266,9 @@ const PlayerVideosTab = () => {
   const busy = useRef(false);
   const generation = useRef(0);
 
-  useEffect(() => { const t = window.setTimeout(() => setDebounced(query), 350); return () => window.clearTimeout(t); }, [query]);
+  // Postel's law: Bangla digits and stray spaces are cleaned before searching.
+  useEffect(() => { const t = window.setTimeout(() => setDebounced(normaliseQuery(query)), 350); return () => window.clearTimeout(t); }, [query]);
+  useEffect(() => { if (debounced) rememberSearch(debounced); }, [debounced]);
 
   const loadMore = useCallback(async (reset = false) => {
     if (!user || (busy.current && !reset) || (!reset && !hasMore)) return;
@@ -299,6 +311,7 @@ const PlayerVideosTab = () => {
     if (!el) return;
     const i = Math.round(el.scrollTop / el.clientHeight);
     if (i !== active) setActive(i);
+    if (i > 0 && swipeHint) dismissHint();
     if (i >= videos.length - 3) loadMore();
   };
 
@@ -384,7 +397,10 @@ const PlayerVideosTab = () => {
             </div>
             <button type="button" onClick={() => { setSearchOpen(false); setQuery(""); }} className="press px-2 text-[16px] font-medium text-white">Cancel</button>
           </div>
-        ) : (
+        ) : null}
+        {searchOpen && !query.trim() ? (
+          <SearchSuggestions onPick={(q) => setQuery(q)} />
+        ) : searchOpen ? null : (
           <div className="flex items-center justify-between">
             <button type="button" onClick={() => setSearchOpen(true)} aria-label="Search" className="press grid h-10 w-10 place-items-center text-white"><Search className="h-[22px] w-[22px]" /></button>
             <div className="flex items-center gap-5" role="tablist" aria-label="Feed">
@@ -437,6 +453,16 @@ const PlayerVideosTab = () => {
         ))}
         {loadingMore && <div className="grid h-24 place-items-center"><Loader2 className="h-5 w-5 animate-spin text-white/60" /></div>}
       </div>
+
+      {swipeHint && status === "ready" && videos.length > 1 && active === 0 && (
+        <button type="button" onClick={dismissHint} aria-label="Swipe up for the next highlight. Dismiss hint"
+          className="press absolute bottom-48 left-1/2 z-[4] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-black/65 px-4 py-2 text-[14px] font-medium text-white backdrop-blur-md">
+          <motion.span aria-hidden="true" animate={reduceMotion ? undefined : { y: [3, -3, 3] }} transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }}>
+            <ChevronUp className="h-4 w-4" />
+          </motion.span>
+          Swipe up for the next highlight
+        </button>
+      )}
 
       {/* filters */}
       <BottomSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filters" height="78dvh">

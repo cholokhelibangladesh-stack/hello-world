@@ -3,13 +3,13 @@ import BottomSheet from "@/components/social/BottomSheet";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Film, Loader2, PauseCircle, Pencil, Plus, Trash2, X } from "lucide-react";
+import { CheckCircle2, Film, Loader2, PauseCircle, Pencil, Plus, Trash2, X } from "lucide-react";
 import VideoEditor, { type EditorState } from "@/components/upload/VideoEditor";
 import { MAX_SECONDS, MAX_SOURCE_MB, fmtTime, looksLikeVideo } from "@/lib/video/edit";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import StorageVideo from "@/components/StorageVideo";
-import { removeStoredObject, storageUrl } from "@/lib/media";
+import { removeStoredObject, storageUrl, uploadWithProgress } from "@/lib/media";
 import { haptic } from "@/lib/native";
 import { POSITIONS, TRAITS, MAX_VIDEO_MB, VIDEO_TYPES, isSport, type Sport } from "@/lib/taxonomy";
 
@@ -45,6 +45,9 @@ const PlayerUpload = () => {
   const [traits, setTraits] = useState<string[]>([]);
   const [custom, setCustom] = useState("");
   const [uploading, setUploading] = useState(false);
+  // Labor illusion and goal gradient: show each step and real upload progress, not a bare spinner.
+  const [stage, setStage] = useState<"saving" | "uploading" | "publishing" | null>(null);
+  const [sent, setSent] = useState(0);
   const [halted, setHalted] = useState(false);
   const [feeOn, setFeeOn] = useState(false);
   const [fee, setFee] = useState(100);
@@ -102,7 +105,7 @@ const PlayerUpload = () => {
 
   const upload = async () => {
     if (!user || !file) return;
-    setUploading(true);
+    setUploading(true); setStage("saving"); setSent(0);
     let createdId: string | null = null;
     let path: string | null = null;
     try {
@@ -116,8 +119,10 @@ const PlayerUpload = () => {
       createdId = video.id;
       const ext = (file.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
       path = `${user.id}/${video.id}.${ext}`;
-      const { error: upErr } = await supabase.storage.from("player-videos").upload(path, file, { contentType: file.type || "video/mp4" });
+      setStage("uploading");
+      const { error: upErr } = await uploadWithProgress("player-videos", path, file, file.type || "video/mp4", setSent);
       if (upErr) throw upErr;
+      setStage("publishing");
       const { data: after, error: liveErr } = await supabase.from("videos").update({ video_url: storageUrl("player-videos", path), status: "live" }).eq("id", video.id).select("status").single();
       if (liveErr) throw liveErr;
       haptic("medium");
@@ -136,7 +141,7 @@ const PlayerUpload = () => {
         : msg.includes("upload limit") ? "You've reached today's limit of new highlights. Try again tomorrow."
         : msg.includes("exceeded the maximum") || msg.includes("too large") ? `The clip is over ${MAX_VIDEO_MB} MB. Trim it a little shorter.`
         : "Check your connection and try again." });
-    } finally { setUploading(false); }
+    } finally { setUploading(false); setStage(null); }
   };
 
   const remove = async (v: Video) => {
@@ -275,8 +280,12 @@ const PlayerUpload = () => {
         </div>
         <button type="button" disabled={!ready} onClick={upload}
           className="press flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-primary text-[17px] font-semibold text-primary-foreground disabled:opacity-40">
-          {uploading ? <><Loader2 className="h-5 w-5 animate-spin" /> Uploading…</> : feeOn ? `Upload, then pay ${takaFmt(fee)}` : "Publish highlight"}
+          {uploading
+            ? <><Loader2 className="h-5 w-5 animate-spin" /> {stage === "uploading" ? `Uploading ${Math.round(sent * 100)}%` : stage === "publishing" ? "Publishing…" : "Saving…"}</>
+            : feeOn ? `Upload, then pay ${takaFmt(fee)}` : "Publish highlight"}
         </button>
+        {uploading && stage && <UploadSteps stage={stage} sent={sent} />}
+        {!file && !uploading && !halted && <p className="footnote -mt-2 text-center">Choose a clip above to publish it.</p>}
         <p className="footnote text-center">
           {feeOn
             ? `The total is ${takaFmt(fee)} per highlight, paid with bKash. There are no other charges. Your clip goes live once the payment succeeds; see the `
@@ -319,5 +328,33 @@ const PlayerUpload = () => {
     </div>
   );
 };
+
+/** The three upload steps with a real progress bar for the slow one. */
+function UploadSteps({ stage, sent }: { stage: "saving" | "uploading" | "publishing"; sent: number }) {
+  const order = ["saving", "uploading", "publishing"] as const;
+  const at = order.indexOf(stage);
+  const labels = { saving: "Saving the details", uploading: "Uploading the video", publishing: "Publishing to Explore" };
+  return (
+    <div className="ios-group px-4 py-3" role="status" aria-live="polite">
+      <ol className="space-y-2">
+        {order.map((k, i) => (
+          <li key={k} className={`flex items-center gap-2.5 text-[15px] ${i > at ? "text-muted-foreground" : ""}`}>
+            {i < at ? <CheckCircle2 className="h-5 w-5 shrink-0 text-success" aria-label="Done" />
+              : i === at ? <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" aria-label="In progress" />
+              : <span className="h-5 w-5 shrink-0 rounded-full border-2 border-muted-foreground/30" aria-label="Waiting" />}
+            <span className="flex-1">{labels[k]}</span>
+            {k === "uploading" && i === at && <span className="tabular-nums text-muted-foreground">{Math.round(sent * 100)}%</span>}
+          </li>
+        ))}
+      </ol>
+      {stage === "uploading" && (
+        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
+          <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${Math.max(4, Math.round(sent * 100))}%` }} />
+        </div>
+      )}
+      {stage === "uploading" && <p className="footnote mt-2">Keep this screen open until it finishes.</p>}
+    </div>
+  );
+}
 
 export default PlayerUpload;

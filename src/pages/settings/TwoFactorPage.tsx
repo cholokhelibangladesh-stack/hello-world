@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { digitsOnly } from "@/lib/normalize";
 import { toast } from "sonner";
 import { Loader2, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -139,9 +140,9 @@ const TwoFactorPage = ({ onVerified }: { onVerified?: () => void } = {}) => {
                   </span>
                   <input
                     inputMode="numeric"
-                    maxLength={6}
+                    maxLength={12}
                     value={code}
-                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                    onChange={(e) => setCode(digitsOnly(e.target.value).slice(0, 6))}
                     className={inputClass}
                     placeholder="000000"
                     autoFocus

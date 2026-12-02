@@ -57,7 +57,10 @@ const PlayerHome = () => {
     })();
   }, [user]);
 
+  // Goal gradient: the account itself counts as step one, so the bar never starts at zero and
+  // each step visibly moves it closer to the end.
   const steps = d ? [
+    { done: true, label: "Create your account", icon: CheckCircle2, to: "/player/settings/personal-details" },
     { done: d.liveVideos > 0, label: "Upload your first highlight", icon: Upload, to: "/player/upload" },
     { done: d.hasPhoto, label: "Add a profile photo", icon: Camera, to: "/player/profile" },
     { done: d.hasBio, label: "Write a short bio", icon: PenLine, to: "/player/profile" },
@@ -71,6 +74,12 @@ const PlayerHome = () => {
 
       {d && remaining.length > 0 && (
         <HomeSection title="Get scout-ready">
+          <div className="mb-3 flex items-center gap-3" aria-label={`${steps.length - remaining.length} of ${steps.length} steps done`}>
+            <div className="h-2 flex-1 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
+              <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${Math.round(((steps.length - remaining.length) / steps.length) * 100)}%` }} />
+            </div>
+            <span className="text-[15px] font-semibold tabular-nums">{Math.round(((steps.length - remaining.length) / steps.length) * 100)}%</span>
+          </div>
           <div className="glass-tint-ink">
             {steps.map((s) => (
               <Link key={s.label} to={s.to as never} className="ios-row active:bg-white/10">
@@ -81,7 +90,9 @@ const PlayerHome = () => {
               </Link>
             ))}
           </div>
-          <p className="footnote px-4 pt-2">{remaining.length} of {steps.length} left. Complete profiles get more attention from scouts.</p>
+          <p className="footnote px-4 pt-2">
+            {remaining.length === 1 ? "One step to go. " : `${remaining.length} steps to go. `}Complete profiles get more attention from scouts.
+          </p>
         </HomeSection>
       )}
 
